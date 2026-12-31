@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -18,6 +19,25 @@ func ValidCall(call string) bool { return len(call) <= 9 && callPattern.MatchStr
 // such as 2NOS43-10 are not valid gateway identities in MeshCom.
 func ValidGatewayCall(call string) bool {
 	return len(call) <= 9 && gatewayCallPattern.MatchString(call)
+}
+
+// CanonicalGatewayCall matches the firmware's case and numeric SSID rules:
+// -01 becomes -1; -0/-00 are the bare call. A slash is not a MeshCom SSID.
+func CanonicalGatewayCall(call string) (string, error) {
+	call = strings.ToUpper(strings.TrimSpace(call))
+	if !ValidGatewayCall(call) {
+		return "", fmt.Errorf("invalid MeshCom gateway callsign %q", call)
+	}
+	base, ssid, found := strings.Cut(call, "-")
+	if found {
+		n, _ := strconv.Atoi(ssid)
+		if n == 0 {
+			call = base
+		} else {
+			call = base + "-" + strconv.Itoa(n)
+		}
+	}
+	return call, nil
 }
 
 type Frame struct {

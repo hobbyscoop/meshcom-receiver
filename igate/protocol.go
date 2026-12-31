@@ -23,19 +23,56 @@ type Reception struct {
 	Payload   []byte   `json:"payload"`
 }
 
+type RejectReason int
+
+const (
+	RejectJSON RejectReason = iota
+	RejectNetwork
+	RejectCRC
+	RejectIQ
+	RejectMetadata
+	RejectFrameType
+	RejectFrame
+)
+
+var rejectNames = [...]string{"json", "network", "crc", "iq", "metadata", "frame_type", "meshcom_frame"}
+
+type Rejection struct {
+	Reason RejectReason
+	Err    error
+}
+
+func (e *Rejection) Error() string { return e.Err.Error() }
+func (e *Rejection) Unwrap() error { return e.Err }
+func reject(reason RejectReason, message string) error {
+	return &Rejection{reason, fmt.Errorf("%s", message)}
+}
+
 func DecodeJSON(data []byte) (Reception, meshcom.Frame, error) {
 	var rx Reception
 	var frame meshcom.Frame
 	if err := json.Unmarshal(data, &rx); err != nil {
-		return rx, frame, err
+		return rx, frame, &Rejection{RejectJSON, err}
 	}
-	if rx.Net == nil || *rx.Net != 0x2b || rx.CRC == nil || *rx.CRC != 1 || rx.Invers != 0 {
-		return rx, frame, fmt.Errorf("not a CRC-valid MeshCom LoRa reception")
+	if rx.Net == nil || *rx.Net != 0x2b {
+		return rx, frame, reject(RejectNetwork, "wrong or missing LoRa sync word (expected 0x2b)")
+	}
+	if rx.CRC == nil || *rx.CRC != 1 {
+		return rx, frame, reject(RejectCRC, "LoRa CRC missing or invalid")
+	}
+	if rx.Invers != 0 {
+		return rx, frame, reject(RejectIQ, "inverted IQ is not the configured MeshCom profile")
 	}
 	if rx.Level == nil || rx.SNR == nil || !finite(*rx.Level) || !finite(*rx.SNR) {
-		return rx, frame, fmt.Errorf("missing/invalid signal metadata")
+		return rx, frame, reject(RejectMetadata, "missing/invalid signal metadata")
+	}
+	if len(rx.Payload) > 0 && rx.Payload[0] != '!' && rx.Payload[0] != ':' && rx.Payload[0] != '@' {
+		return rx, frame, reject(RejectFrameType, fmt.Sprintf("unsupported MeshCom frame type 0x%02x", rx.Payload[0]))
 	}
 	frame, err := meshcom.Parse(rx.Payload)
+	if err != nil {
+		err = &Rejection{RejectFrame, err}
+	}
 	return rx, frame, err
 }
 

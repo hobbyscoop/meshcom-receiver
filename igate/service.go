@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"net"
 	"net/http"
 	"strconv"
@@ -17,6 +18,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/hobbyscoop/meshcom-receiver/meshcom"
 )
 
 type Config struct {
@@ -53,6 +56,11 @@ func (c Config) Validate() (Identity, error) {
 		}
 	}
 	if c.Server != "" {
+		canonical, err := meshcom.CanonicalGatewayCall(c.Callsign)
+		if err != nil {
+			return i, err
+		}
+		i.Callsign = canonical
 		if len(c.GatewayID) != 8 {
 			return i, fmt.Errorf("gateway_id must have 8 hexadecimal digits")
 		}
@@ -76,7 +84,19 @@ func (c Config) Validate() (Identity, error) {
 	return i, nil
 }
 
-type Counters struct{ received, rejected, duplicates, serverOrigin, forwarded, failures, keeps, replies, lastReply, beacons, beaconErrors, lastBeacon, beaconEnabled atomic.Int64 }
+type Counters struct {
+	received, rejected, valid, lastReception, phyValid atomic.Int64
+	duplicates, serverOrigin, forwarded                atomic.Int64
+	failures, keeps, replies, lastReply                atomic.Int64
+	beacons, beaconErrors, lastBeacon, beaconEnabled   atomic.Int64
+
+	reasons         [len(rejectNames)]atomic.Int64
+	level, snr, afc atomic.Uint64
+	identity        Identity
+	started         int64
+	uplinkEnabled   bool
+	serverCall      atomic.Value // string from the server's BEAT TLV
+}
 
 func (s *Counters) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/plain; version=0.0.4")
@@ -85,12 +105,40 @@ func (s *Counters) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		value int64
 	}{
 		{"json_received_total", s.received.Load()}, {"rejected_total", s.rejected.Load()},
+		{"valid_total", s.valid.Load()},
+		{"lora_crc_valid_total", s.phyValid.Load()},
 		{"duplicates_total", s.duplicates.Load()}, {"server_origin_total", s.serverOrigin.Load()},
 		{"forwarded_total", s.forwarded.Load()}, {"uplink_errors_total", s.failures.Load()},
 		{"keeps_total", s.keeps.Load()}, {"server_replies_total", s.replies.Load()},
 		{"beacons_total", s.beacons.Load()}, {"beacon_errors_total", s.beaconErrors.Load()},
 	} {
 		fmt.Fprintf(w, "# TYPE meshcom_%s counter\nmeshcom_%s %d\n", v.name, v.name, v.value)
+	}
+	fmt.Fprintln(w, "# TYPE meshcom_rejections_total counter")
+	for i, name := range rejectNames {
+		fmt.Fprintf(w, "meshcom_rejections_total{reason=%q} %d\n", name, s.reasons[i].Load())
+	}
+	fmt.Fprintf(w, "# TYPE meshcom_info gauge\nmeshcom_info{callsign=%q,gateway_id=%q,protocol_version=%q} 1\n", s.identity.Callsign, fmt.Sprintf("%08X", s.identity.ID), s.identity.Version)
+	if v := s.serverCall.Load(); v != nil && v.(string) != "" {
+		reported := v.(string)
+		match := 0
+		if reported == s.identity.Callsign {
+			match = 1
+		}
+		fmt.Fprintf(w, "# TYPE meshcom_server_identity_info gauge\nmeshcom_server_identity_info{reported_callsign=%q} 1\n# TYPE meshcom_callsign_match gauge\nmeshcom_callsign_match %d\n", reported, match)
+	}
+	uplink := 0
+	if s.uplinkEnabled {
+		uplink = 1
+	}
+	alive := 0
+	if last := s.lastReply.Load(); last > 0 && time.Now().Unix()-last <= 120 {
+		alive = 1
+	}
+	fmt.Fprintf(w, "# TYPE meshcom_uplink_enabled gauge\nmeshcom_uplink_enabled %d\n# TYPE meshcom_server_connected gauge\nmeshcom_server_connected %d\n", uplink, alive)
+	fmt.Fprintf(w, "# TYPE meshcom_process_start_time_seconds gauge\nmeshcom_process_start_time_seconds %d\n# TYPE meshcom_last_reception_seconds gauge\nmeshcom_last_reception_seconds %d\n", s.started, s.lastReception.Load())
+	if s.lastReception.Load() > 0 {
+		fmt.Fprintf(w, "# TYPE meshcom_last_snr_db gauge\nmeshcom_last_snr_db %g\n# TYPE meshcom_last_level_db gauge\nmeshcom_last_level_db %g\n# TYPE meshcom_last_afc_hz gauge\nmeshcom_last_afc_hz %g\n", math.Float64frombits(s.snr.Load()), math.Float64frombits(s.level.Load()), math.Float64frombits(s.afc.Load()))
 	}
 	fmt.Fprintf(w, "# TYPE meshcom_last_server_reply_seconds gauge\nmeshcom_last_server_reply_seconds %d\n", s.lastReply.Load())
 	fmt.Fprintf(w, "# TYPE meshcom_beacon_enabled gauge\nmeshcom_beacon_enabled %d\n", s.beaconEnabled.Load())
@@ -106,6 +154,7 @@ type uplink struct {
 	identity Identity
 	last     atomic.Int64
 	stats    *Counters
+	logger   *slog.Logger
 }
 
 func (u *uplink) close() {
@@ -129,6 +178,7 @@ func (u *uplink) send(ctx context.Context, b []byte) error {
 			return err
 		}
 		u.conn = conn
+		u.stats.serverCall.Store("")
 		u.last.Store(time.Now().Unix())
 		go u.drain(conn)
 		// A DATA-triggered reconnect must register before uploading that frame.
@@ -178,6 +228,21 @@ func (u *uplink) drain(c net.Conn) {
 			u.last.Store(now)
 			u.stats.lastReply.Store(now)
 			u.stats.replies.Add(1)
+			reported := ""
+			// PA BEAT: "BEAT", TLV tag 0, byte length, callsign, more TLVs.
+			if kind == "BEAT" && n >= 6 && buf[4] == 0 && buf[5] > 0 && buf[5] <= 9 && n >= 6+int(buf[5]) {
+				call, e := meshcom.CanonicalGatewayCall(string(buf[6 : 6+int(buf[5])]))
+				if e == nil {
+					reported = call
+					u.stats.serverCall.Store(call)
+				}
+			}
+			if u.logger != nil {
+				u.logger.Debug("server reply", "kind", kind, "bytes", n, "reported_callsign", reported)
+				if reported != "" && reported != u.identity.Callsign {
+					u.logger.Warn("server callsign mismatch", "configured", u.identity.Callsign, "reported", reported)
+				}
+			}
 		}
 		u.mu.Unlock()
 	}
@@ -202,7 +267,7 @@ func Run(ctx context.Context, c Config, output io.Writer, logger *slog.Logger) e
 	defer sock.Close()
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	var stats Counters
+	stats := Counters{identity: id, started: time.Now().Unix(), uplinkEnabled: c.Server != ""}
 	if c.Beacon.Enabled {
 		stats.beaconEnabled.Store(1)
 	}
@@ -222,7 +287,7 @@ func Run(ctx context.Context, c Config, output io.Writer, logger *slog.Logger) e
 			}
 		}()
 	}
-	u := &uplink{server: c.Server, identity: id, stats: &stats}
+	u := &uplink{server: c.Server, identity: id, stats: &stats, logger: logger}
 	defer u.close()
 	var workers sync.WaitGroup
 	if c.Server != "" {
@@ -270,7 +335,7 @@ func Run(ctx context.Context, c Config, output io.Writer, logger *slog.Logger) e
 		}()
 	}
 	defer func() { cancel(); workers.Wait() }()
-	logger.Info("MeshCom RX-only gateway listening", "listen", sock.LocalAddr(), "server", c.Server, "beacon_enabled", c.Beacon.Enabled)
+	logger.Info("MeshCom RX-only gateway listening", "listen", sock.LocalAddr(), "server", c.Server, "callsign", id.Callsign, "beacon_enabled", c.Beacon.Enabled)
 	dedup := NewDedup(time.Duration(c.DedupSeconds)*time.Second, 8192)
 	encode := json.NewEncoder(output)
 	buf := make([]byte, 65536)
@@ -285,11 +350,25 @@ func Run(ctx context.Context, c Config, output io.Writer, logger *slog.Logger) e
 		}
 		stats.received.Add(1)
 		rx, f, e := DecodeJSON(buf[:n])
+		if rx.Net != nil && *rx.Net == 0x2b && rx.CRC != nil && *rx.CRC == 1 {
+			stats.phyValid.Add(1)
+		}
 		if e != nil {
 			stats.rejected.Add(1)
-			logger.Debug("reception rejected", "error", e)
+			reason := RejectJSON
+			var rejection *Rejection
+			if errors.As(e, &rejection) {
+				reason = rejection.Reason
+			}
+			stats.reasons[reason].Add(1)
+			logger.Debug("reception rejected", "error", e, "reason", rejectNames[reason], "net", rx.Net, "crc", rx.CRC, "inverted", rx.Invers, "sf", rx.SF, "bandwidth_hz", rx.Bandwidth, "level_db", rx.Level, "snr_db", rx.SNR, "afc_hz", rx.AFC, "bytes", len(rx.Payload), "payload_hex", fmt.Sprintf("%x", rx.Payload[:min(len(rx.Payload), 255)]))
 			continue
 		}
+		stats.valid.Add(1)
+		stats.lastReception.Store(time.Now().Unix())
+		stats.level.Store(math.Float64bits(*rx.Level))
+		stats.snr.Store(math.Float64bits(*rx.SNR))
+		stats.afc.Store(math.Float64bits(rx.AFC))
 		if f.ViaServer && f.Type != "@" {
 			stats.serverOrigin.Add(1)
 			continue
@@ -352,6 +431,9 @@ func ReadConfig(r io.Reader) (Config, error) {
 		return c, fmt.Errorf("expected one config object")
 	}
 	c.Callsign = strings.ToUpper(c.Callsign)
-	_, err := c.Validate()
+	i, err := c.Validate()
+	if err == nil && c.Server != "" {
+		c.Callsign = i.Callsign
+	}
 	return c, err
 }

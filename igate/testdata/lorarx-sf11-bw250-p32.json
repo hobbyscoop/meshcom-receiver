@@ -1,0 +1,20 @@
+{
+  "net": 43,
+  "crc": 1,
+  "invers": 0,
+  "bw": 250000.0,
+  "sf": 11,
+  "cr": 6,
+  "preamb": 294,
+  "duration": 811,
+  "level": 6.3,
+  "afc": 3,
+  "dre": 0.7,
+  "eye": 73,
+  "nfloor": -34.1,
+  "pknfloor": -31.7,
+  "snr": 7.3,
+  "fec": 0,
+  "ver": "lorarx",
+  "payload": "OnhWNBIFUEUxTE9CLTEyPjIwNDpNZXNoQ29tIG9mZmxpbmUgU0RSIHRlc3QACYgNvSkJYX4="
+}

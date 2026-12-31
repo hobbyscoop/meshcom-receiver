@@ -55,8 +55,12 @@ it must have the form `4.xx`. It is not the application/container release.
 PA ignores KEEP registrations advertising application versions such as `0.2`.
 `suffix` is one printable character, default `g`, identifying this implementation.
 Gateway callsigns must follow MeshCom amateur callsign syntax, for example
-`PI2NOS-43`; an APRS alias such as `2NOS43-10` does not work. The PA server has
-confirmed `BEAT` replies for `PI2NOS-43` using protocol compatibility `4.41`.
+`PI4NOS-43`; an APRS alias such as `2NOS43-10` does not work. Callsigns are
+uppercased, surrounding whitespace is removed and numeric SSIDs are normalized
+(`-01` becomes `-1`, `-0`/`-00` becomes the bare callsign). MeshCom permits
+SSIDs 1–99 within the nine-character limit. KEEP, DATA, beacons and metrics
+use the same normalized identity. BEAT replies expose the server-reported
+identity; a disagreement produces a warning and `meshcom_callsign_match 0`.
 
 The gateway sends a NUL-terminated `KEEP` on startup and every 30 seconds, and
 uploads each accepted radio frame in a `DATA` envelope. Both use the same UDP
@@ -80,7 +84,7 @@ cache holds at most 8192 entries, with a default lifetime of 600 seconds.
 Rejected/duplicate/server-origin packets have counters; accepted frames are
 logged as JSONL with their original base64 radio bytes.
 
-lorarx `level` is **dBFS, not calibrated dBm**. By default the DATA envelope
+lorarx `level` is a **decoder-relative dB measurement, not calibrated dBm**. By default the DATA envelope
 uses RSSI `0` to represent an unavailable measurement in this implementation.
 Set `rssi_offset_db` only after calibration (`RSSI = level + offset`). SNR is
 truncated to an integer, as in the firmware. UDP writes are counted as sent,
@@ -130,10 +134,33 @@ failures log `position beacon failed`. `/metrics` exposes
 and `meshcom_last_beacon_seconds`. A successful UDP write does not confirm that
 the server accepted or mapped the position.
 
+## Metrics and reception diagnostics
+
+The Prometheus endpoint includes JSON input, LoRa CRC-valid receptions, valid
+MeshCom frames, duplicates, server-origin suppression, uploads and errors.
+`meshcom_valid_total` counts supported checksum-valid frames before filtering;
+`meshcom_lora_crc_valid_total` also counts unsupported frame types, such as ACKs.
+`meshcom_rejections_total{reason="..."}` distinguishes malformed JSON, network,
+CRC, IQ polarity, metadata, unsupported frame types and invalid MeshCom frames.
+Reasons use a fixed set of labels; packet identities and message text are never
+metric labels.
+
+Gauges report configured and server-reported identities, server connectivity
+(a recognized reply within 120 seconds), beacon enablement and last-event Unix
+timestamps. Last valid reception SNR, decoder-relative level and AFC are exported
+as `meshcom_last_snr_db`, `meshcom_last_level_db` and `meshcom_last_afc_hz`.
+Forwarding/beacon counters count successful local UDP writes, not remote delivery.
+
+With `-debug`, rejected input logs include its reason, LoRa parameters, signal
+measurements and bounded payload hex. Use lorarx `-v` and omit `-Q` to diagnose
+failed radio decoding; the Go gateway still rejects bad CRCs. The Ansible role
+provides `debug`, `decoder_verbose` and `decoder_crc_only` switches, a central
+Prometheus scrape, Grafana dashboard and Alloy journal labels.
+
 ## Container and Ansible
 
 ```
-docker build -t ghcr.io/hobbyscoop/meshcom-receiver:0.2.2 .
+docker build -t ghcr.io/hobbyscoop/meshcom-receiver:0.3.0 .
 ```
 
 The container runs as UID 65532 and accepts `-config /path/to/config.json`.
@@ -157,3 +184,6 @@ Tests cover literal wire fixtures, truncated/corrupt frames, checksum byte
 order, optional trailers, JSON acceptance, exact KEEP/DATA envelopes,
 deduplication and a local UDP mock server with liveness/metrics. They do not
 establish over-the-air reception sensitivity or acceptance by a public server.
+Additional fixtures were captured from the pinned lorarx binary decoding synthetic
+SF11/CR4:6/BW250 IQ at 2.4 MS/s with +475 kHz offset, using both 8- and
+32-symbol preambles. These offline tests never feed the production uplink.

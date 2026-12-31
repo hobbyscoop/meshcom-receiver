@@ -70,7 +70,7 @@ func TestGatewayLocalUDPIntegration(t *testing.T) {
 	if string(buf[:n]) != "KEEP1234ABCDPA0ABC-9 4.41g\x00" {
 		t.Fatalf("KEEP %q", buf[:n])
 	}
-	server.WriteToUDP([]byte("BEAT"), peer)
+	server.WriteToUDP([]byte("BEAT\x00\x08PA0ABC-9"), peer)
 	input, e := net.Dial("udp", c.Listen)
 	if e != nil {
 		t.Fatal(e)
@@ -113,6 +113,11 @@ func TestGatewayLocalUDPIntegration(t *testing.T) {
 		resp.Body.Close()
 		text := string(body)
 		if strings.Contains(text, "meshcom_duplicates_total 1\n") && strings.Contains(text, "meshcom_rejected_total 1\n") && strings.Contains(text, "meshcom_server_origin_total 1\n") && strings.Contains(text, "meshcom_server_replies_total 1\n") {
+			for _, want := range []string{"meshcom_valid_total 3\n", "meshcom_lora_crc_valid_total 3\n", `meshcom_rejections_total{reason="crc"} 1`, "meshcom_callsign_match 1\n", "meshcom_server_connected 1\n", "meshcom_last_snr_db -8.5\n", "meshcom_last_level_db -30.25\n"} {
+				if !strings.Contains(text, want) {
+					t.Fatalf("missing %q in metrics: %s", want, text)
+				}
+			}
 			break
 		}
 		if time.Now().After(deadline) {

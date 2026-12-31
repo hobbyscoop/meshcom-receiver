@@ -3,6 +3,8 @@ package igate
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -27,10 +29,11 @@ type Config struct {
 	Suffix       string   `json:"suffix"`
 	RSSIOffsetDB *float64 `json:"rssi_offset_db"`
 	DedupSeconds int      `json:"dedup_seconds"`
+	Beacon       Beacon   `json:"beacon"`
 }
 
 func DefaultConfig() Config {
-	return Config{Listen: "127.0.0.1:2312", Metrics: "127.0.0.1:9132", Version: "0.1", Suffix: "g", DedupSeconds: 600}
+	return Config{Listen: "127.0.0.1:2312", Metrics: "127.0.0.1:9132", Version: "0.2", Suffix: "g", DedupSeconds: 600, Beacon: DefaultBeacon()}
 }
 
 func (c Config) Validate() (Identity, error) {
@@ -40,6 +43,14 @@ func (c Config) Validate() (Identity, error) {
 	}
 	if c.RSSIOffsetDB != nil && !finite(*c.RSSIOffsetDB) {
 		return i, fmt.Errorf("invalid RSSI calibration")
+	}
+	if c.Beacon.Enabled {
+		if c.Server == "" {
+			return i, fmt.Errorf("position beacon requires a configured server")
+		}
+		if err := c.Beacon.Validate(); err != nil {
+			return i, err
+		}
 	}
 	if c.Server != "" {
 		if len(c.GatewayID) != 8 {
@@ -65,7 +76,7 @@ func (c Config) Validate() (Identity, error) {
 	return i, nil
 }
 
-type Counters struct{ received, rejected, duplicates, serverOrigin, forwarded, failures, keeps, replies, lastReply atomic.Int64 }
+type Counters struct{ received, rejected, duplicates, serverOrigin, forwarded, failures, keeps, replies, lastReply, beacons, beaconErrors, lastBeacon, beaconEnabled atomic.Int64 }
 
 func (s *Counters) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/plain; version=0.0.4")
@@ -77,10 +88,13 @@ func (s *Counters) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		{"duplicates_total", s.duplicates.Load()}, {"server_origin_total", s.serverOrigin.Load()},
 		{"forwarded_total", s.forwarded.Load()}, {"uplink_errors_total", s.failures.Load()},
 		{"keeps_total", s.keeps.Load()}, {"server_replies_total", s.replies.Load()},
+		{"beacons_total", s.beacons.Load()}, {"beacon_errors_total", s.beaconErrors.Load()},
 	} {
 		fmt.Fprintf(w, "# TYPE meshcom_%s counter\nmeshcom_%s %d\n", v.name, v.name, v.value)
 	}
 	fmt.Fprintf(w, "# TYPE meshcom_last_server_reply_seconds gauge\nmeshcom_last_server_reply_seconds %d\n", s.lastReply.Load())
+	fmt.Fprintf(w, "# TYPE meshcom_beacon_enabled gauge\nmeshcom_beacon_enabled %d\n", s.beaconEnabled.Load())
+	fmt.Fprintf(w, "# TYPE meshcom_last_beacon_seconds gauge\nmeshcom_last_beacon_seconds %d\n", s.lastBeacon.Load())
 }
 
 // uplink owns a connected socket, so only replies from the configured server
@@ -189,6 +203,9 @@ func Run(ctx context.Context, c Config, output io.Writer, logger *slog.Logger) e
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	var stats Counters
+	if c.Beacon.Enabled {
+		stats.beaconEnabled.Store(1)
+	}
 	if c.Metrics != "" {
 		listener, err := net.Listen("tcp", c.Metrics)
 		if err != nil {
@@ -214,26 +231,46 @@ func Run(ctx context.Context, c Config, output io.Writer, logger *slog.Logger) e
 			defer workers.Done()
 			timer := time.NewTicker(30 * time.Second)
 			defer timer.Stop()
-			for {
-				if ctx.Err() != nil {
-					return
-				}
+			keep := func() {
 				if e := u.send(ctx, id.Keep()); e != nil {
 					stats.failures.Add(1)
 					logger.Warn("KEEP failed", "error", e)
 				} else {
 					stats.keeps.Add(1)
 				}
-				select {
-				case <-ctx.Done():
-					return
-				case <-timer.C:
+			}
+			var seed [2]byte
+			rand.Read(seed[:])
+			sequence := uint32(binary.LittleEndian.Uint16(seed[:]))
+			beacon := func() {
+				mid := ((id.ID & 0x3fffff) << 10) | (sequence & 0x3ff)
+				sequence++
+				frame, e := c.Beacon.PositionFrame(id, mid)
+				if e == nil {
+					zero := 0.0
+					e = u.send(ctx, id.Data(Reception{Level: &zero, SNR: &zero}, frame, nil))
+				}
+				if e != nil {
+					stats.beaconErrors.Add(1)
+					stats.failures.Add(1)
+					logger.Warn("position beacon failed", "error", e)
+				} else {
+					stats.beacons.Add(1)
+					stats.lastBeacon.Store(time.Now().Unix())
+					logger.Info("position beacon sent", "callsign", id.Callsign, "id", mid, "latitude", *c.Beacon.Latitude, "longitude", *c.Beacon.Longitude, "payload", frame.Payload)
 				}
 			}
+			var beaconTick <-chan time.Time
+			if c.Beacon.Enabled {
+				t := time.NewTicker(time.Duration(c.Beacon.IntervalSeconds) * time.Second)
+				defer t.Stop()
+				beaconTick = t.C
+			}
+			runAnnouncements(ctx, timer.C, beaconTick, keep, beacon)
 		}()
 	}
 	defer func() { cancel(); workers.Wait() }()
-	logger.Info("MeshCom RX-only gateway listening", "listen", sock.LocalAddr(), "server", c.Server)
+	logger.Info("MeshCom RX-only gateway listening", "listen", sock.LocalAddr(), "server", c.Server, "beacon_enabled", c.Beacon.Enabled)
 	dedup := NewDedup(time.Duration(c.DedupSeconds)*time.Second, 8192)
 	encode := json.NewEncoder(output)
 	buf := make([]byte, 65536)
@@ -280,6 +317,27 @@ func Run(ctx context.Context, c Config, output io.Writer, logger *slog.Logger) e
 		dedup.Mark(f, now)
 	}
 	return nil
+}
+
+// Nil beaconTicks disables both the startup announcement and periodic beacons.
+func runAnnouncements(ctx context.Context, keepTicks, beaconTicks <-chan time.Time, keep, beacon func()) {
+	if ctx.Err() != nil {
+		return
+	}
+	keep()
+	if beaconTicks != nil && ctx.Err() == nil {
+		beacon()
+	}
+	for ctx.Err() == nil {
+		select {
+		case <-ctx.Done():
+			return
+		case <-keepTicks:
+			keep()
+		case <-beaconTicks:
+			beacon()
+		}
+	}
 }
 
 func ReadConfig(r io.Reader) (Config, error) {

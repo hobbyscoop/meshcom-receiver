@@ -51,7 +51,7 @@ these identities explicitly; do not copy another station's ID. No server
 address or station identity is assumed by this project.
 
 `version` (1–4 characters) and `suffix` (one character) identify this gateway
-software in the fixed-width protocol fields; defaults are `0.1` and `g`, not a
+software in the fixed-width protocol fields; defaults are `0.2` and `g`, not a
 claim to run MCU firmware. Live server acceptance still needs verification.
 
 The gateway sends a NUL-terminated `KEEP` on startup and every 30 seconds, and
@@ -83,10 +83,49 @@ truncated to an integer, as in the firmware. UDP writes are counted as sent,
 not confirmed delivered; there is no outage replay queue. Stale recordings
 must be replayed with `server` empty to avoid uploading historical traffic.
 
+## Gateway position beacon
+
+Position beacons are **disabled by default**. With an uplink and gateway identity
+configured, add the following object to the JSON configuration:
+
+```json
+"beacon": {
+  "enabled": true,
+  "interval_seconds": 600,
+  "latitude": 52.00992614369851,
+  "longitude": 5.053434032571373,
+  "symbol_table": "I",
+  "symbol": "&",
+  "comment": "LPK IJsselstein MeshCom RX-only iGate"
+}
+```
+
+These example coordinates are LPK's location. Set your own decimal-degree
+coordinates (negative for south/west). Explicit `0` is valid; missing values
+are rejected when enabled. The interval must be 60–86400 seconds. The comment
+supports up to 80 UTF-8 bytes without control characters; symbol/table follow
+APRS uncompressed-position notation. `I&` is the default gateway symbol.
+
+An enabled beacon sends immediately after the initial KEEP, then periodically.
+It uses the configured gateway callsign and DATA uplink, with a unique MeshCom
+MID sequence, zero hops, the server-origin flag and no invented radio signal
+measurement. Its payload is an APRS uncompressed position in a checksum-valid
+MeshCom `!` frame. It only goes to the configured server; this receiver has no
+RF transmit path. Further distribution and map presentation are server policy.
+
+Set `"beacon": {"enabled": false}` and restart to disable **all** startup and
+periodic position announcements while continuing to receive and upload radio
+traffic. Parse-only mode (`server` empty) requires beacons to be disabled.
+Successful sends log `position beacon sent` with coordinates and payload;
+failures log `position beacon failed`. `/metrics` exposes
+`meshcom_beacon_enabled`, `meshcom_beacons_total`, `meshcom_beacon_errors_total`
+and `meshcom_last_beacon_seconds`. A successful UDP write does not confirm that
+the server accepted or mapped the position.
+
 ## Container and Ansible
 
 ```
-docker build -t ghcr.io/hobbyscoop/meshcom-receiver:0.1.0 .
+docker build -t ghcr.io/hobbyscoop/meshcom-receiver:0.2.0 .
 ```
 
 The container runs as UID 65532 and accepts `-config /path/to/config.json`.

@@ -67,7 +67,7 @@ func TestGatewayLocalUDPIntegration(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	if string(buf[:n]) != "KEEP1234ABCDPA0ABC-9 0.1 g\x00" {
+	if string(buf[:n]) != "KEEP1234ABCDPA0ABC-9 0.2 g\x00" {
 		t.Fatalf("KEEP %q", buf[:n])
 	}
 	server.WriteToUDP([]byte("BEAT"), peer)

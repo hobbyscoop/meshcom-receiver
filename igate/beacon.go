@@ -69,8 +69,9 @@ func aprsCoordinate(v float64, latitude bool) string {
 // PositionFrame follows MeshCom encodeAPRS(): ! + MID(LE) + flags, SRC>*!APRS,
 // NUL, HW/MOD, additive FCS(BE), firmware/last-HW/suffix/end. Unknown hardware
 // and MCU firmware are zero, not an impersonated radio model/version. The
-// server-origin flag and zero hops describe an internet-originated gateway
-// announcement. Further distribution is controlled by the MeshCom server.
+// hop count is zero and mesh mode is off. The already-gated flag must stay
+// CLEAR on this first upload, as in firmware initAPRS()/sendPosition(); the
+// server sets it on downlinks. Further distribution is server policy.
 func (b Beacon) PositionFrame(i Identity, mid uint32) (meshcom.Frame, error) {
 	if err := b.Validate(); err != nil {
 		return meshcom.Frame{}, err
@@ -81,7 +82,7 @@ func (b Beacon) PositionFrame(i Identity, mid uint32) (meshcom.Frame, error) {
 	raw := make([]byte, 6)
 	raw[0] = '!'
 	binary.LittleEndian.PutUint32(raw[1:5], mid)
-	raw[5] = 0x80
+	raw[5] = 0
 	payload := aprsCoordinate(*b.Latitude, true) + b.SymbolTable + aprsCoordinate(*b.Longitude, false) + b.Symbol + b.Comment
 	raw = append(raw, []byte(i.Callsign+">*!"+payload)...)
 	raw = append(raw, 0, 0, 3)

@@ -108,7 +108,7 @@ APRS uncompressed-position notation. `I&` is the default gateway symbol.
 
 An enabled beacon sends immediately after the initial KEEP, then periodically.
 It uses the configured gateway callsign and DATA uplink, with a unique MeshCom
-MID sequence, zero hops, the server-origin flag and no invented radio signal
+MID sequence, zero hops, mesh mode off and no invented radio signal
 measurement. Its payload is an APRS uncompressed position in a checksum-valid
 MeshCom `!` frame. It only goes to the configured server; this receiver has no
 RF transmit path. Further distribution and map presentation are server policy.
@@ -125,7 +125,7 @@ the server accepted or mapped the position.
 ## Container and Ansible
 
 ```
-docker build -t ghcr.io/hobbyscoop/meshcom-receiver:0.2.0 .
+docker build -t ghcr.io/hobbyscoop/meshcom-receiver:0.2.1 .
 ```
 
 The container runs as UID 65532 and accepts `-config /path/to/config.json`.

@@ -31,14 +31,14 @@ func TestPositionBeaconWireFormat(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	if f.Type != "!" || f.Source != "2NOS43-10" || f.Destination != "*" || f.Hops != 0 || !f.ViaServer || f.ID != 0x11223344 || f.Hardware != 0 || *f.Firmware != 0 {
+	if f.Type != "!" || f.Source != "2NOS43-10" || f.Destination != "*" || f.Hops != 0 || f.ViaServer || f.Mesh || f.ID != 0x11223344 || f.Hardware != 0 || *f.Firmware != 0 {
 		t.Fatalf("unexpected frame: %+v", f)
 	}
 	want := "5200.60NI00503.21E&MeshCom RX-only iGate"
 	if f.Payload != want {
 		t.Fatalf("position %q, want %q", f.Payload, want)
 	}
-	if !bytes.Equal(f.Raw[:6], []byte{0x21, 0x44, 0x33, 0x22, 0x11, 0x80}) {
+	if !bytes.Equal(f.Raw[:6], []byte{0x21, 0x44, 0x33, 0x22, 0x11, 0}) {
 		t.Fatalf("header %x", f.Raw[:6])
 	}
 	end := bytes.IndexByte(f.Raw[6:], 0) + 6

@@ -187,3 +187,16 @@ establish over-the-air reception sensitivity or acceptance by a public server.
 Additional fixtures were captured from the pinned lorarx binary decoding synthetic
 SF11/CR4:6/BW250 IQ at 2.4 MS/s with +475 kHz offset, using both 8- and
 32-symbol preambles. These offline tests never feed the production uplink.
+
+To reproduce the clean IQ frequency/sample-clock regression, build `loratx`
+from dxlAPRS revision `a291ac481b86097735108525765edc528e97a23f` and run:
+
+```sh
+python3 scripts/check-lorarx-drift.py --loratx /path/to/loratx
+```
+
+This generates nine SF11/CR4:6/BW250 cases locally and runs the pinned decoder
+inside a network-isolated container, comparing drift speeds `0.02` and `0.1`.
+The latter must recover every payload byte with valid CRC in all nine cases.
+The Ansible role exposes this through `meshcom.decoder_afc_speed` (default `0.1`).
+These checks do not model weak-signal radio reception.

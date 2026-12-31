@@ -25,7 +25,7 @@ type Config struct {
 	Server       string   `json:"server"` // Empty means parse/log only, with no network uplink.
 	Callsign     string   `json:"callsign"`
 	GatewayID    string   `json:"gateway_id"` // Eight hexadecimal digits, stable per gateway.
-	Version      string   `json:"version"`
+	Version      string   `json:"version"`    // MeshCom protocol compatibility (4.xx), not application release.
 	Suffix       string   `json:"suffix"`
 	RSSIOffsetDB *float64 `json:"rssi_offset_db"`
 	DedupSeconds int      `json:"dedup_seconds"`
@@ -33,7 +33,7 @@ type Config struct {
 }
 
 func DefaultConfig() Config {
-	return Config{Listen: "127.0.0.1:2312", Metrics: "127.0.0.1:9132", Version: "0.2", Suffix: "g", DedupSeconds: 600, Beacon: DefaultBeacon()}
+	return Config{Listen: "127.0.0.1:2312", Metrics: "127.0.0.1:9132", Version: "4.41", Suffix: "g", DedupSeconds: 600, Beacon: DefaultBeacon()}
 }
 
 func (c Config) Validate() (Identity, error) {

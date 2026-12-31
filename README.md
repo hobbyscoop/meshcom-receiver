@@ -50,9 +50,13 @@ Set `server` to the chosen MeshCom server's `host:port` (normally UDP 1990),
 these identities explicitly; do not copy another station's ID. No server
 address or station identity is assumed by this project.
 
-`version` (1–4 characters) and `suffix` (one character) identify this gateway
-software in the fixed-width protocol fields; defaults are `0.2` and `g`, not a
-claim to run MCU firmware. Live server acceptance still needs verification.
+`version` is the **MeshCom protocol compatibility version**, default `4.41`;
+it must have the form `4.xx`. It is not the application/container release.
+PA ignores KEEP registrations advertising application versions such as `0.2`.
+`suffix` is one printable character, default `g`, identifying this implementation.
+Gateway callsigns must follow MeshCom amateur callsign syntax, for example
+`PI2NOS-43`; an APRS alias such as `2NOS43-10` does not work. The PA server has
+confirmed `BEAT` replies for `PI2NOS-43` using protocol compatibility `4.41`.
 
 The gateway sends a NUL-terminated `KEEP` on startup and every 30 seconds, and
 uploads each accepted radio frame in a `DATA` envelope. Both use the same UDP
@@ -112,6 +116,10 @@ MID sequence, zero hops, mesh mode off and no invented radio signal
 measurement. Its payload is an APRS uncompressed position in a checksum-valid
 MeshCom `!` frame. It only goes to the configured server; this receiver has no
 RF transmit path. Further distribution and map presentation are server policy.
+The trailer carries the configured MeshCom compatibility revision (`41` for
+`4.41`); zero is not accepted for positions by PA. Hardware remains `00` for
+this software receiver. PA has confirmed the gateway and its coordinates using
+this format.
 
 Set `"beacon": {"enabled": false}` and restart to disable **all** startup and
 periodic position announcements while continuing to receive and upload radio
@@ -125,7 +133,7 @@ the server accepted or mapped the position.
 ## Container and Ansible
 
 ```
-docker build -t ghcr.io/hobbyscoop/meshcom-receiver:0.2.1 .
+docker build -t ghcr.io/hobbyscoop/meshcom-receiver:0.2.2 .
 ```
 
 The container runs as UID 65532 and accepts `-config /path/to/config.json`.

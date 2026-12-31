@@ -26,12 +26,12 @@ func beaconFixture() Beacon {
 
 func TestPositionBeaconWireFormat(t *testing.T) {
 	b := beaconFixture()
-	i := Identity{0x331e7598, "2NOS43-10", "0.2", "g"}
+	i := Identity{0x331e7598, "PI2NOS-43", "4.41", "g"}
 	f, e := b.PositionFrame(i, 0x11223344)
 	if e != nil {
 		t.Fatal(e)
 	}
-	if f.Type != "!" || f.Source != "2NOS43-10" || f.Destination != "*" || f.Hops != 0 || f.ViaServer || f.Mesh || f.ID != 0x11223344 || f.Hardware != 0 || *f.Firmware != 0 {
+	if f.Type != "!" || f.Source != "PI2NOS-43" || f.Destination != "*" || f.Hops != 0 || f.ViaServer || f.Mesh || f.ID != 0x11223344 || f.Hardware != 0 || *f.Firmware != 41 {
 		t.Fatalf("unexpected frame: %+v", f)
 	}
 	want := "5200.60NI00503.21E&MeshCom RX-only iGate"
@@ -51,8 +51,15 @@ func TestPositionBeaconWireFormat(t *testing.T) {
 	}
 	zero := 0.0
 	data := i.Data(Reception{Level: &zero, SNR: &zero}, f, nil)
-	if string(data[:36]) != "DATA331E75982NOS43-100.2 g   0   003" || !bytes.Equal(data[36:], f.Raw) {
+	if string(data[:36]) != "DATA331E7598PI2NOS-434.41g   0   003" || !bytes.Equal(data[36:], f.Raw) {
 		t.Fatalf("envelope %q", data)
+	}
+	// This field must follow the configured protocol, not the application tag
+	// or zero: PA accepted our 4.41 trailer and ignored the zero-revision frame.
+	i.Version = "4.40"
+	f, e = b.PositionFrame(i, 0x11223345)
+	if e != nil || f.Firmware == nil || *f.Firmware != 40 {
+		t.Fatalf("compatibility revision: %+v %v", f, e)
 	}
 }
 
@@ -163,7 +170,7 @@ func TestBeaconStartupUDP(t *testing.T) {
 	c.Listen = freeAddress(t, "udp")
 	c.Metrics = ""
 	c.Server = s.LocalAddr().String()
-	c.Callsign = "2NOS43-10"
+	c.Callsign = "PI2NOS-43"
 	c.GatewayID = "331E7598"
 	c.Beacon = beaconFixture()
 	ctx, cancel := context.WithCancel(context.Background())

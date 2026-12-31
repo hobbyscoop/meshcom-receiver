@@ -26,16 +26,16 @@ func TestJSONAndWireEnvelopes(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	id := Identity{0x1234abcd, "PA0ABC-9", "0.1", "g"}
+	id := Identity{0x1234abcd, "PA0ABC-9", "4.41", "g"}
 	if e = id.Validate(); e != nil {
 		t.Fatal(e)
 	}
-	if string(id.Keep()) != "KEEP1234ABCDPA0ABC-9 0.1 g\x00" {
+	if string(id.Keep()) != "KEEP1234ABCDPA0ABC-9 4.41g\x00" {
 		t.Fatalf("KEEP %q", id.Keep())
 	}
 	offset := -80.0
 	data := id.Data(rx, f, &offset)
-	if string(data[:36]) != "DATA1234ABCDPA0ABC-9 0.1 g-110  -803" || !bytes.Equal(data[36:], r.Payload) {
+	if string(data[:36]) != "DATA1234ABCDPA0ABC-9 4.41g-110  -803" || !bytes.Equal(data[36:], r.Payload) {
 		t.Fatalf("DATA %q", data)
 	}
 	if string(id.Data(rx, f, nil)[26:30]) != "   0" {
@@ -81,6 +81,27 @@ func TestConfig(t *testing.T) {
 	for _, s := range []string{`{"typo":1}`, `{} {}`, `{"server":"localhost:1990"}`, `{"dedup_seconds":0}`, `{"server":"localhost:1990","callsign":"PA0ABC-9","gateway_id":"00000000"}`} {
 		if _, e := ReadConfig(strings.NewReader(s)); e == nil {
 			t.Fatalf("accepted %s", s)
+		}
+	}
+}
+
+func TestMeshComGatewayIdentity(t *testing.T) {
+	for _, call := range []string{"PI2NOS-43", "PA0ABC-9", "2E0ABC-1", "9V1LH-1", "OE1KBC-12"} {
+		i := Identity{0x1234abcd, call, "4.41", "g"}
+		if err := i.Validate(); err != nil {
+			t.Errorf("valid call %s: %v", call, err)
+		}
+	}
+	for _, call := range []string{"2NOS43-10", "2NOS0-10", "NOCALL", "PI2NOS-123"} {
+		i := Identity{0x1234abcd, call, "4.41", "g"}
+		if err := i.Validate(); err == nil {
+			t.Errorf("accepted invalid MeshCom call %s", call)
+		}
+	}
+	for _, v := range []string{"", "0.1", "0.2", "0.2.2", "4.4", "5.00"} {
+		i := Identity{0x1234abcd, "PI2NOS-43", v, "g"}
+		if err := i.Validate(); err == nil {
+			t.Errorf("accepted software/unsupported version %s", v)
 		}
 	}
 }

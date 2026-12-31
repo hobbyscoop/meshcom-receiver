@@ -10,8 +10,15 @@ import (
 )
 
 var callPattern = regexp.MustCompile(`^[A-Z0-9]{1,6}(-[0-9]{1,2})?$`)
+var gatewayCallPattern = regexp.MustCompile(`^[0-9A-Z]?[A-Z]?[0-9]+[A-Z]{1,3}(-[0-9]{1,2})?$`)
 
 func ValidCall(call string) bool { return len(call) <= 9 && callPattern.MatchString(call) }
+
+// ValidGatewayCall follows MeshCom's amateur callsign grammar. APRS aliases
+// such as 2NOS43-10 are not valid gateway identities in MeshCom.
+func ValidGatewayCall(call string) bool {
+	return len(call) <= 9 && gatewayCallPattern.MatchString(call)
+}
 
 type Frame struct {
 	Type            string `json:"type"`

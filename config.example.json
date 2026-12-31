@@ -4,7 +4,7 @@
   "server": "",
   "callsign": "",
   "gateway_id": "",
-  "version": "0.2",
+  "version": "4.41",
   "suffix": "g",
   "rssi_offset_db": null,
   "dedup_seconds": 600,

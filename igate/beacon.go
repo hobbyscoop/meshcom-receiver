@@ -67,8 +67,9 @@ func aprsCoordinate(v float64, latitude bool) string {
 }
 
 // PositionFrame follows MeshCom encodeAPRS(): ! + MID(LE) + flags, SRC>*!APRS,
-// NUL, HW/MOD, additive FCS(BE), firmware/last-HW/suffix/end. Unknown hardware
-// and MCU firmware are zero, not an impersonated radio model/version. The
+// NUL, HW/MOD, additive FCS(BE), revision/last-HW/suffix/end. Hardware is zero
+// (software gateway); revision comes from the MeshCom compatibility version,
+// matching KEEP/DATA. PA ignores position frames with revision zero. The
 // hop count is zero and mesh mode is off. The already-gated flag must stay
 // CLEAR on this first upload, as in firmware initAPRS()/sendPosition(); the
 // server sets it on downlinks. Further distribution is server policy.
@@ -90,6 +91,7 @@ func (b Beacon) PositionFrame(i Identity, mid uint32) (meshcom.Frame, error) {
 	for _, v := range raw {
 		fcs += uint16(v)
 	}
-	raw = append(raw, byte(fcs>>8), byte(fcs), 0, 0, i.Suffix[0], 0x7e)
+	revision := (i.Version[2]-'0')*10 + (i.Version[3] - '0')
+	raw = append(raw, byte(fcs>>8), byte(fcs), revision, 0, i.Suffix[0], 0x7e)
 	return meshcom.Parse(raw)
 }

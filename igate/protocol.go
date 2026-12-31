@@ -47,11 +47,11 @@ type Identity struct {
 }
 
 func (i Identity) Validate() error {
-	if i.ID == 0 || !meshcom.ValidCall(i.Callsign) {
-		return fmt.Errorf("uplink requires a nonzero gateway_id and callsign (max 9 bytes)")
+	if i.ID == 0 || !meshcom.ValidGatewayCall(i.Callsign) {
+		return fmt.Errorf("uplink requires a nonzero gateway_id and MeshCom amateur callsign (max 9 bytes); APRS aliases such as 2NOS43-10 are not accepted")
 	}
-	if len(i.Version) < 1 || len(i.Version) > 4 || len(i.Suffix) != 1 {
-		return fmt.Errorf("gateway version must be 1..4 bytes and suffix 1 byte")
+	if len(i.Version) != 4 || i.Version[:2] != "4." || i.Version[2] < '0' || i.Version[2] > '9' || i.Version[3] < '0' || i.Version[3] > '9' || len(i.Suffix) != 1 {
+		return fmt.Errorf("version must be the MeshCom protocol compatibility version 4.xx (default 4.41), not the application release; suffix must be 1 byte")
 	}
 	for _, s := range []string{i.Version, i.Suffix} {
 		for _, b := range []byte(s) {

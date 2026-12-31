@@ -67,7 +67,7 @@ func TestGatewayLocalUDPIntegration(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	if string(buf[:n]) != "KEEP1234ABCDPA0ABC-9 0.2 g\x00" {
+	if string(buf[:n]) != "KEEP1234ABCDPA0ABC-9 4.41g\x00" {
 		t.Fatalf("KEEP %q", buf[:n])
 	}
 	server.WriteToUDP([]byte("BEAT"), peer)
@@ -132,7 +132,7 @@ func TestUplinkRegistersOnDataReconnect(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer server.Close()
-	identity := Identity{0x1234abcd, "PA0ABC-9", "0.1", "g"}
+	identity := Identity{0x1234abcd, "PA0ABC-9", "4.41", "g"}
 	var stats Counters
 	u := &uplink{server: server.LocalAddr().String(), identity: identity, stats: &stats}
 	defer u.close()
